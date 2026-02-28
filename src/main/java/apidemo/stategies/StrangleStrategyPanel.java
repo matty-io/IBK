@@ -17,15 +17,35 @@ import java.time.LocalDate;
 import java.util.Calendar;
 import java.util.Date;
 
+/**
+ * Panel for executing Strangle option strategies on SPY.
+ * A strangle involves selling both a call and put option at different strike prices,
+ * both out-of-the-money. This strategy profits when the underlying stays within a range.
+ * 
+ * <p>Features:</p>
+ * <ul>
+ *   <li>Automatic SPY price fetching</li>
+ *   <li>Configurable call and put strike distances</li>
+ *   <li>Single expiration date for both options</li>
+ *   <li>Automatic contract detail population</li>
+ *   <li>Simultaneous placement of call and put orders</li>
+ * </ul>
+ * 
+ * @author IBK Trading System
+ * @version 1.0
+ */
 public class StrangleStrategyPanel extends JPanel {
     private final TradingStrategies m_parent;
     private final JDateChooser m_expiryDate;
     private final UpperField m_spotPrice = new UpperField();
     private final UpperField m_callStrikeDistance = new UpperField();
     private final UpperField m_putStrikeDistance = new UpperField();
+    private final UpperField m_comboLimitPrice = new UpperField();
     private final JLabel m_status = new JLabel();
     private HtmlButton m_placeOrderButton;
     private Contract m_callContract, m_putContract;
+    private int m_callContractId = 0;
+    private int m_putContractId = 0;
     private int contractsLoaded = 0;
     private static final int TOTAL_CONTRACTS = 2;
 
@@ -39,6 +59,11 @@ public class StrangleStrategyPanel extends JPanel {
         }
     };
 
+    /**
+     * Constructs a new StrangleStrategyPanel.
+     * 
+     * @param parent the parent TradingStrategies instance for accessing the API controller
+     */
     public StrangleStrategyPanel(TradingStrategies parent) {
         m_parent = parent;
         setLayout(new BorderLayout());
@@ -63,15 +88,26 @@ public class StrangleStrategyPanel extends JPanel {
         add(mainPanel, BorderLayout.CENTER);
     }
 
+    /**
+     * Creates the input panel with all strategy parameter fields.
+     * 
+     * @return VerticalPanel containing input fields for expiry date, spot price, and strike distances
+     */
     private VerticalPanel getInputPanel() {
         VerticalPanel p = new VerticalPanel();
         p.add("Expiry date", m_expiryDate);
         p.add("Spot price", m_spotPrice);
         p.add("Call strike distance", m_callStrikeDistance);
         p.add("Put strike distance", m_putStrikeDistance);
+        p.add("Combo limit price", m_comboLimitPrice);
         return p;
     }
 
+    /**
+     * Creates the button panel with action buttons.
+     * 
+     * @return VerticalPanel containing action buttons for populating defaults, contracts, and placing orders
+     */
     private VerticalPanel getButtonPanel() {
         HtmlButton populateDefaults = new HtmlButton("Populate defaults") {
             @Override
@@ -105,6 +141,12 @@ public class StrangleStrategyPanel extends JPanel {
         return butPanel;
     }
 
+    /**
+     * Creates and configures a date chooser component with calendar popup.
+     * Limits selectable dates to between today and one year from today.
+     * 
+     * @return configured JDateChooser instance
+     */
     private JDateChooser createDateChooser() {
         JDateChooser dateChooser = new JDateChooser();
         dateChooser.setPreferredSize(new Dimension(150, 25));
@@ -135,16 +177,26 @@ public class StrangleStrategyPanel extends JPanel {
         return dateChooser;
     }
 
+    /**
+     * Populates default strategy parameters based on current spot price.
+     * Sets default strike distances of 5 points from spot.
+     * 
+     * @param spotPrice current SPY spot price
+     */
     private void populateDefaults(double spotPrice) {
         SwingUtilities.invokeLater(() -> {
             m_spotPrice.setText("" + CalendarSpreadStrategyPanel.customRound(spotPrice));
             populateDates();
             m_callStrikeDistance.setText("5");
             m_putStrikeDistance.setText("5");
+            m_comboLimitPrice.setText("1.0");
             m_status.setText("Default values loaded successfully.");
         });
     }
 
+    /**
+     * Populates default expiry date to 7 days from today.
+     */
     private void populateDates() {
         LocalDate todayDate = LocalDate.now();
         Calendar calendar = Calendar.getInstance();
@@ -153,6 +205,10 @@ public class StrangleStrategyPanel extends JPanel {
         m_expiryDate.setDate(calendar.getTime());
     }
 
+    /**
+     * Creates option contracts and populates their details from IB.
+     * Resets the contract counter and requests details for both call and put options.
+     */
     private void createAndPopulateContracts() {
         createContracts();
         contractsLoaded = 0;
@@ -160,6 +216,10 @@ public class StrangleStrategyPanel extends JPanel {
         populateContractDetails(m_putContract, false);
     }
 
+    /**
+     * Creates option contracts for both legs of the strangle.
+     * Calculates strike prices based on spot price and configured distances.
+     */
     private void createContracts() {
         double spotPrice = m_spotPrice.getDouble();
         SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMdd");
@@ -172,6 +232,14 @@ public class StrangleStrategyPanel extends JPanel {
         m_putContract = createOptionContract("P", putStrike, expiryDate);
     }
 
+    /**
+     * Creates an SPY option contract with specified parameters.
+     * 
+     * @param right option right - "C" for call, "P" for put
+     * @param strike strike price
+     * @param date expiration date in yyyyMMdd format
+     * @return configured option Contract
+     */
     private Contract createOptionContract(String right, double strike, String date) {
         Contract contract = new Contract();
         contract.symbol("SPY");
@@ -185,6 +253,13 @@ public class StrangleStrategyPanel extends JPanel {
         return contract;
     }
 
+    /**
+     * Requests contract details from IB for a given option contract.
+     * Updates the status and enables order placement when both contracts are loaded.
+     * 
+     * @param contract the option contract to query
+     * @param isCall true if this is a call option, false for put option
+     */
     private void populateContractDetails(Contract contract, boolean isCall) {
         m_parent.controller().reqContractDetails(contract, list -> {
             if (list.size() > 1) {
@@ -198,6 +273,14 @@ public class StrangleStrategyPanel extends JPanel {
                 return;
             }
 
+            // Store the contract ID for BAG creation
+            ContractDetails details = list.get(0);
+            if (isCall) {
+                m_callContractId = details.contract().conid();
+            } else {
+                m_putContractId = details.contract().conid();
+            }
+
             contractsLoaded++;
             if (contractsLoaded == TOTAL_CONTRACTS) {
                 m_placeOrderButton.setVisible(true);
@@ -206,46 +289,53 @@ public class StrangleStrategyPanel extends JPanel {
         });
     }
 
+    /**
+     * Places a single BAG order containing both call and put options as a strangle strategy.
+     * This ensures both legs appear as one combined trade in TWS.
+     */
     private void onPlaceOrder() {
-        // Place call order
-        Order callOrder = new Order();
-        callOrder.orderType("LMT");
-        callOrder.lmtPrice(0.50);
-        callOrder.action("SELL");
-        callOrder.totalQuantity(Decimal.get(1));
-        callOrder.tif("GTC");
+        // Create BAG contract for the strangle
+        Contract comboContract = new Contract();
+        comboContract.symbol("SPY");
+        comboContract.secType("BAG");
+        comboContract.currency("USD");
+        comboContract.exchange("SMART");
 
-        m_parent.controller().placeOrModifyOrder(m_callContract, callOrder,
+        // Create combo leg for call option
+        ComboLeg callLeg = new ComboLeg();
+        callLeg.conid(m_callContractId);
+        callLeg.ratio(1);
+        callLeg.action("BUY");
+        callLeg.exchange("SMART");
+
+        // Create combo leg for put option
+        ComboLeg putLeg = new ComboLeg();
+        putLeg.conid(m_putContractId);
+        putLeg.ratio(1);
+        putLeg.action("BUY");
+        putLeg.exchange("SMART");
+
+        // Add legs to combo contract
+        java.util.List<ComboLeg> comboLegs = new java.util.ArrayList<>();
+        comboLegs.add(callLeg);
+        comboLegs.add(putLeg);
+        comboContract.comboLegs(comboLegs);
+
+        // Create order for the combo
+        Order comboOrder = new Order();
+        comboOrder.orderType("LMT");
+        comboOrder.lmtPrice(m_comboLimitPrice.getDouble()); // User-defined combo limit price
+        comboOrder.action("SELL");
+        comboOrder.totalQuantity(Decimal.get(1));
+        comboOrder.tif("GTC");
+        m_parent.applyAccountToOrder(comboOrder);
+
+        // Place the combo order
+        m_parent.controller().placeOrModifyOrder(comboContract, comboOrder,
                 new ApiController.IOrderHandler() {
                     @Override
                     public void orderState(OrderState orderState, Order order) {
-                        m_status.setText("Call order status: " + orderState.getStatus());
-                    }
-
-                    @Override
-                    public void orderStatus(OrderStatus status, Decimal filled, Decimal remaining,
-                            double avgFillPrice, int permId, int parentId, double lastFillPrice,
-                            int clientId, String whyHeld, double mktCapPrice) {
-                    }
-
-                    @Override
-                    public void handle(int errorCode, String errorMsg) {
-                    }
-                });
-
-        // Place put order
-        Order putOrder = new Order();
-        putOrder.orderType("LMT");
-        putOrder.lmtPrice(0.50);
-        putOrder.action("SELL");
-        putOrder.totalQuantity(Decimal.get(1));
-        putOrder.tif("GTC");
-
-        m_parent.controller().placeOrModifyOrder(m_putContract, putOrder,
-                new ApiController.IOrderHandler() {
-                    @Override
-                    public void orderState(OrderState orderState, Order order) {
-                        m_status.setText("Put order status: " + orderState.getStatus());
+                        m_status.setText("Strangle order status: " + orderState.getStatus());
                         m_placeOrderButton.setVisible(false);
                     }
 
@@ -257,10 +347,15 @@ public class StrangleStrategyPanel extends JPanel {
 
                     @Override
                     public void handle(int errorCode, String errorMsg) {
+                        m_status.setText("Error placing order: " + errorMsg);
                     }
                 });
     }
 
+    /**
+     * Fetches the current SPY stock price from IB.
+     * Uses market data subscription to get the latest price.
+     */
     private void fetchCurrentSPYPrice() {
         Contract spyContract = new Contract();
         spyContract.symbol("SPY");

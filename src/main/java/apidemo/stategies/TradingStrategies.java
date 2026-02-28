@@ -12,6 +12,14 @@ import java.awt.*;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Main application class for Interactive Brokers trading strategies.
+ * Provides a GUI interface for connecting to IB TWS/Gateway and executing various trading strategies
+ * including Calendar Spreads, Strangles, and Multi-Stock trades.
+ * 
+ * @author IBK Trading System
+ * @version 1.0
+ */
 public class TradingStrategies implements IConnectionHandler {
     static {
         NewLookAndFeel.register();
@@ -34,21 +42,45 @@ public class TradingStrategies implements IConnectionHandler {
     private final CalendarSpreadStrategyPanel m_calendarSpreadPanel = new CalendarSpreadStrategyPanel(this);
     private final StrangleStrategyPanel m_stranglePanel = new StrangleStrategyPanel(this);
     private final MultiStockStrategyPanel m_multiStockPanel = new MultiStockStrategyPanel(this);
+    private final PreMarketCloseOrderPanel m_preMarketCloseOrderPanel = new PreMarketCloseOrderPanel(this);
 
+    /**
+     * Application entry point. Creates and starts the TradingStrategies application
+     * with default connection configuration.
+     * 
+     * @param args command line arguments (not used)
+     */
     public static void main(String[] args) {
         start(new TradingStrategies(new IConnectionConfiguration.DefaultConnectionConfiguration()));
     }
 
+    /**
+     * Starts the trading strategies application with a given instance.
+     * Sets the global INSTANCE reference and initializes the GUI.
+     * 
+     * @param instance the TradingStrategies instance to start
+     */
     public static void start(TradingStrategies instance) {
         INSTANCE = instance;
         instance.run();
     }
 
+    /**
+     * Constructs a new TradingStrategies application.
+     * 
+     * @param connectionConfig configuration for IB connection parameters
+     */
     public TradingStrategies(IConnectionConfiguration connectionConfig) {
         m_connectionConfiguration = connectionConfig;
         m_connectionPanel = new ConnectionPanel();
     }
 
+    /**
+     * Gets or creates the API controller for communicating with IB TWS/Gateway.
+     * Lazily initializes the controller on first access.
+     * 
+     * @return the ApiController instance
+     */
     public ApiController controller() {
         if (m_controller == null) {
             m_controller = new ApiController(this, getInLogger(), getOutLogger());
@@ -56,19 +88,65 @@ public class TradingStrategies implements IConnectionHandler {
         return m_controller;
     }
 
+    /**
+     * Gets the logger for incoming messages from IB.
+     * 
+     * @return the incoming message logger
+     */
     private ApiConnection.ILogger getInLogger() {
         return m_inLogger;
     }
 
+    /**
+     * Gets the logger for outgoing messages to IB.
+     * 
+     * @return the outgoing message logger
+     */
     private ApiConnection.ILogger getOutLogger() {
         return m_outLogger;
     }
 
+    /**
+     * Gets the currently selected account from the connection panel dropdown.
+     * 
+     * @return the selected account identifier, or null if none selected
+     */
+    public String getSelectedAccount() {
+        return m_connectionPanel.m_accountCombo.getSelectedItem();
+    }
+
+    /**
+     * Gets the list of all available accounts.
+     * 
+     * @return list of account identifiers
+     */
+    public List<String> getAccountList() {
+        return new ArrayList<>(m_acctList);
+    }
+
+    /**
+     * Applies the selected account to an order, if one is selected.
+     * 
+     * @param order the order to apply the account to
+     */
+    public void applyAccountToOrder(com.ib.client.Order order) {
+        String account = getSelectedAccount();
+        if (account != null && !account.isEmpty()) {
+            order.account(account);
+        }
+    }
+
+    /**
+     * Initializes and displays the main application window.
+     * Sets up the tabbed interface with strategy panels and log views.
+     * Automatically attempts to connect to IB TWS/Gateway on localhost:7497.
+     */
     private void run() {
         m_tabbedPanel.addTab("Connection", m_connectionPanel);
         m_tabbedPanel.addTab("Calendar Spread", m_calendarSpreadPanel);
         m_tabbedPanel.addTab("Strangle", m_stranglePanel);
         m_tabbedPanel.addTab("Multi Stock", m_multiStockPanel);
+        m_tabbedPanel.addTab("Pre-Market Close Orders", m_preMarketCloseOrderPanel);
 
         m_msg.setEditable(false);
         m_msg.setLineWrap(true);
@@ -99,6 +177,10 @@ public class TradingStrategies implements IConnectionHandler {
                         : null);
     }
 
+    /**
+     * Called when successfully connected to IB TWS/Gateway.
+     * Requests server time and bulletin subscriptions.
+     */
     @Override
     public void connected() {
         show("connected");
@@ -113,24 +195,48 @@ public class TradingStrategies implements IConnectionHandler {
         });
     }
 
+    /**
+     * Called when disconnected from IB TWS/Gateway.
+     */
     @Override
     public void disconnected() {
         show("disconnected");
         m_connectionPanel.m_status.setText("disconnected");
     }
 
+    /**
+     * Called when the account list is received from IB.
+     * 
+     * @param list list of account identifiers
+     */
     @Override
     public void accountList(List<String> list) {
         show("Received account list");
         m_acctList.clear();
         m_acctList.addAll(list);
+        
+        // Update the connection panel dropdown with the account list
+        m_connectionPanel.updateAccountList(list);
     }
 
+    /**
+     * Called when an exception occurs in the API connection.
+     * 
+     * @param e the exception that occurred
+     */
     @Override
     public void error(Exception e) {
         show(e.toString());
     }
 
+    /**
+     * Called when a message is received from IB.
+     * 
+     * @param id request identifier
+     * @param errorCode error code (0 if not an error)
+     * @param errorMsg error or informational message
+     * @param advancedOrderRejectJson JSON string with advanced order rejection details (may be null)
+     */
     @Override
     public void message(int id, int errorCode, String errorMsg, String advancedOrderRejectJson) {
         String error = id + " " + errorCode + " " + errorMsg;
@@ -140,6 +246,12 @@ public class TradingStrategies implements IConnectionHandler {
         show(error);
     }
 
+    /**
+     * Displays a message in the application's message log.
+     * Thread-safe - executes on the Swing event dispatch thread.
+     * 
+     * @param str the message to display
+     */
     @Override
     public void show(String str) {
         SwingUtilities.invokeLater(() -> {
@@ -151,6 +263,10 @@ public class TradingStrategies implements IConnectionHandler {
         });
     }
 
+    /**
+     * Panel for managing the connection to IB TWS/Gateway.
+     * Provides UI controls for host, port, client ID, and connection options.
+     */
     private class ConnectionPanel extends JPanel {
         private final JTextField m_host = new JTextField(m_connectionConfiguration.getDefaultHost(), 10);
         private final JTextField m_port = new JTextField(m_connectionConfiguration.getDefaultPort(), 7);
@@ -163,6 +279,8 @@ public class TradingStrategies implements IConnectionHandler {
                         + "Simulated Trading ports for new installations of "
                         + "version 954.1 or newer: "
                         + "<b>TWS: 7497; IB Gateway: 4002</b></html>");
+        private final TCombo<String> m_accountCombo = new TCombo<>();
+        private final JLabel m_accountLabel = new JLabel("No accounts loaded");
 
         ConnectionPanel() {
             HtmlButton connect = new HtmlButton("Connect") {
@@ -178,6 +296,14 @@ public class TradingStrategies implements IConnectionHandler {
                     controller().disconnect();
                 }
             };
+
+            // Log account selection changes
+            m_accountCombo.addActionListener(e -> {
+                String selected = m_accountCombo.getSelectedItem();
+                if (selected != null) {
+                    TradingStrategies.this.show("Selected account: " + selected);
+                }
+            });
 
             JPanel p1 = new VerticalPanel();
             p1.add("Host", m_host);
@@ -196,6 +322,8 @@ public class TradingStrategies implements IConnectionHandler {
             JPanel p3 = new VerticalPanel();
             p3.setBorder(new EmptyBorder(20, 0, 0, 0));
             p3.add("Connection status: ", m_status);
+            p3.add("Account: ", m_accountCombo);
+            p3.add("", m_accountLabel);
 
             JPanel p4 = new JPanel(new BorderLayout());
             p4.add(p1, BorderLayout.WEST);
@@ -206,13 +334,42 @@ public class TradingStrategies implements IConnectionHandler {
             add(p4, BorderLayout.NORTH);
         }
 
+        /**
+         * Handles the connect button action.
+         * Parses connection parameters and initiates connection to IB.
+         */
         void onConnect() {
             int port = Integer.parseInt(m_port.getText());
             int clientId = Integer.parseInt(m_clientId.getText());
             controller().connect(m_host.getText(), port, clientId, m_connectOptionsTF.getText());
         }
+
+        /**
+         * Updates the account dropdown with the list of accounts received from IB.
+         * 
+         * @param accounts list of account identifiers
+         */
+        void updateAccountList(List<String> accounts) {
+            SwingUtilities.invokeLater(() -> {
+                m_accountCombo.removeAllItems();
+                for (String account : accounts) {
+                    m_accountCombo.addItem(account);
+                }
+                
+                if (!accounts.isEmpty()) {
+                    m_accountCombo.setSelectedIndex(0);
+                    m_accountLabel.setText(accounts.size() + " account(s) available");
+                } else {
+                    m_accountLabel.setText("No accounts found");
+                }
+            });
+        }
     }
 
+    /**
+     * Logger implementation for API messages.
+     * Displays log messages in a JTextArea component.
+     */
     private static class Logger implements ApiConnection.ILogger {
         final private JTextArea m_area;
 
